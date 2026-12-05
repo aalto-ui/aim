@@ -69,9 +69,9 @@ export const fillData = ({
           return acc
         }, new Array(noBins + 1).fill(0))
 
-        // Max y axis height
-        const factor = Math.floor(Math.log10(Math.max(...bins)))
-        const yAxisMax = (Math.floor(Math.max(...bins) / (10 ** factor)) + 2) * (10 ** factor)
+        // Leave room for the selected score label above its bar.
+        const peakFrequency = Math.max(...bins)
+        const yAxisMax = Math.max(1, Math.ceil(peakFrequency * 1.2))
 
         chartData[metricId] = {
           labels: bins.map((_, i) => intl.format(binSize * i)),
