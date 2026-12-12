@@ -14,7 +14,7 @@ const initialState = () => {
     fetchingCount: 0,
     fetchedCount: 0,
     reconnectCount: 0,
-    validationError: false,
+    validationError: null,
     generalError: false,
     display: {
       input: true,
@@ -86,7 +86,7 @@ const actions = {
   },
   pushValidationError (context, data) {
     console.error(data.message)
-    context.commit('pushValidationError')
+    context.commit('pushValidationError', data.message)
   },
   pushGeneralError (context, data) {
     console.error(data.message)
@@ -137,7 +137,7 @@ const mutations = {
   },
   pushValidationError (state, payload) {
     this.commit('resetState')
-    state.validationError = true
+    state.validationError = typeof payload === 'string' ? payload : ''
   },
   pushGeneralError (state, payload) {
     this.commit('resetState')
@@ -170,7 +170,7 @@ const mutations = {
     Vue.set(state.display, 'metrics', false)
   },
   hideValidationError (state) {
-    Vue.set(state, 'validationError', false)
+    Vue.set(state, 'validationError', null)
   },
   resetState (state) {
     const reset = initialState()
