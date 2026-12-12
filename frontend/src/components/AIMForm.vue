@@ -24,7 +24,7 @@
           </div>
         </b-col>
       </b-row>
-      <b-row v-if="validationError">
+      <b-row v-if="validationError !== null">
         <b-col>
           <div class="alert alert-danger alert-dismissible fade show" role="alert">
             <h4 class="alert-heading">Validation Error</h4>
@@ -32,6 +32,7 @@
             <p>
               <strong>Whoops!</strong> We are having some problems with your input. Please refresh the page and try again with a different URL or image.
             </p>
+            <p v-if="validationError">{{ validationError }}</p>
           </div>
         </b-col>
       </b-row>
@@ -57,17 +58,14 @@
             <b-input-group id="image-input-group" prepend="Image">
               <b-form-file id="image-input" required placeholder="Choose a PNG file..." accept="image/png" @change="onFileSelected" />
               <b-input-group-append>
-                <b-btn id="btn-image-apply" type="submit" variant="primary">Apply</b-btn>
+                <b-btn id="btn-image-apply" type="submit" variant="primary" :disabled="readingFile">Apply</b-btn>
               </b-input-group-append>
             </b-input-group>
-            <div v-if="fileTooLarge === false" class="invalid-feedback">
-              Please provide a valid image.
-            </div>
-            <div v-if="fileTooLarge" class="invalid-feedback">
-              File is too large (max 5 MB).
+            <div class="invalid-feedback">
+              {{ fileError || 'Please provide a valid image.' }}
             </div>
             <div class="image-min-size">
-              Minimum size is 1280 x 800 pixels.
+              Minimum size is {{ minImageSize.width }} x {{ minImageSize.height }} pixels.
             </div>
           </b-form>
         </b-col>
@@ -430,7 +428,10 @@ export default {
         filename: null
       },
       metricConfig,
-      fileTooLarge: false,
+      minImageSize: { width: 1280, height: 800 },
+      fileError: null,
+      fileSelection: 0,
+      readingFile: false,
       input: null
     }
   },
@@ -543,27 +544,54 @@ export default {
         this.$store.commit('hideMetrics')
       }
     },
-    onFileSelected (event) {
-      let thisObj = this
-      let file = event.target.files[0]
-      document.querySelector('#image-input ~ .custom-file-label').textContent = file.name // Hack due to a Vue.js's "bug"; filename doesn't get updated on the second upload
+    async onFileSelected (event) {
+      const isDrop = event.type === 'drop'
+      const file = isDrop
+        ? Array.from(event.dataTransfer.files).find(file => file.type === 'image/png')
+        : event.target.files[0]
+      if (isDrop && !file) return
 
-      // Validate file size
-      if (this.isFileTooLarge(file)) {
-        document.querySelector('#image-input-group').classList.add('is-invalid') // Hack due to the use of Bootstrap's custom image upload
-        this.form.data = null
-        this.form.filename = null
-        this.fileTooLarge = true
-        this.$store.commit('hideMetrics')
-      } else {
-        this.getBase64(file, function (e) {
-          document.querySelector('#image-input-group').classList.remove('is-invalid') // Hack due to the use of Bootstrap's custom image upload
-          thisObj.form.data = e.target.result
-          thisObj.form.filename = file.name
-          thisObj.fileTooLarge = false
-        })
-      }
+      const selection = ++this.fileSelection
+      const inputGroup = document.querySelector('#image-input-group')
+
+      this.form.data = null
+      this.form.filename = null
+      this.fileError = null
+      this.readingFile = false
+      this.$store.commit('hideMetrics')
+      inputGroup.classList.remove('is-invalid')
+      if (!file) return
+
+      document.querySelector('#image-input ~ .custom-file-label').textContent = file.name
       document.querySelector('#aim-image-form').classList.add('was-validated')
+
+      let data
+      let error = null
+      if (this.isFileTooLarge(file)) {
+        error = 'File is too large (max 5 MB).'
+      } else {
+        this.readingFile = true
+        try {
+          data = await this.getBase64(file)
+          const image = await this.loadImage(data)
+          const { width, height } = this.minImageSize
+          if (image.naturalWidth < width || image.naturalHeight < height) {
+            error = `Image is too small (min ${width} x ${height} pixels): ${image.naturalWidth} x ${image.naturalHeight} pixels.`
+          }
+        } catch (e) {
+          error = 'Please provide a valid image.'
+        }
+      }
+
+      // The form may have been reset or given another file during validation.
+      if (selection !== this.fileSelection) return
+      this.readingFile = false
+      this.fileError = error
+      inputGroup.classList.toggle('is-invalid', error !== null)
+      if (!error) {
+        this.form.data = data
+        this.form.filename = file.name
+      }
     },
     isFileTooLarge (file) {
       const MAX_FILE_SIZE = 5242880 // 5 MB
@@ -571,13 +599,21 @@ export default {
       // Validate file size
       return (file.size > MAX_FILE_SIZE)
     },
-    getBase64 (file, onLoadCallback) {
-      let reader = new FileReader()
-      reader.readAsDataURL(file)
-      reader.onload = onLoadCallback
-      reader.onerror = function (error) {
-        console.log('Error: ', error)
-      }
+    getBase64 (file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(reader.result)
+        reader.onerror = reject
+        reader.readAsDataURL(file)
+      })
+    },
+    loadImage (data) {
+      return new Promise((resolve, reject) => {
+        const image = new Image()
+        image.onload = () => resolve(image)
+        image.onerror = reject
+        image.src = data
+      })
     },
     fixURL () {
       if (this.form.url !== null) {
@@ -595,13 +631,15 @@ export default {
       }
 
       if (image) {
+        this.fileSelection += 1
         document.querySelector('#image-input').value = ''
         document.querySelector('#image-input ~ .custom-file-label').textContent = 'Choose a PNG file...'
         document.querySelector('#image-input-group').classList.remove('is-invalid')
         document.querySelector('#aim-image-form').classList.remove('was-validated')
         this.form.data = null
         this.form.filename = null
-        this.fileTooLarge = false
+        this.fileError = null
+        this.readingFile = false
       }
 
       if (metrics) {
